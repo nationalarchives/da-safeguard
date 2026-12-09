@@ -68,9 +68,8 @@ def run(bucket, prefix="", deleted=False, chunk=None):
             if chunk:
                 cur.execute("select vsi.bucket, vsi.s3_key, null from versioned_s3_inventory vsi join sftp_chunks on start_with(vsi.s3_key, c.prefix) where vsi.bucket = %s and vsi.obj_size != 0 and vsi.is_latest and not vsi.is_deleted_marker;", (bucket, chunk))
             elif not deleted:
-                # remove this as was just used for source-das-0's missed files?
-                # cur.execute("select vsi.bucket, vsi.s3_key, null from versioned_s3_inventory vsi where obj_size != 0 and vsi.is_latest and not vsi.is_delete_marker and bucket = %s and starts_with(vsi.s3_key, %s) and not exists (select 1 from all_source_0_files asf where replace(replace(vsi.s3_key,':','%%3A'),'*','%%2A') = replace(asf.s3_key,'~','%%7E'));", (bucket, prefix))
-                cur.execute("select vsi.bucket, vsi.s3_key, null from versioned_s3_inventory vsi where obj_size != 0 and vsi.is_latest and not vsi.is_delete_marker and bucket = %s and starts_with(vsi.s3_key, %s);", (bucket, prefix))
+                cur.execute(
+                    "select 'source-tf-safeguard', s3_key, null from ( select s3_key, obj_size as s from versioned_s3_inventory si  where obj_size != 0  and si.is_latest  and not si.is_delete_marker  and (s3_key like 'sftp_user_4/%') and not exists (select 1 from migrated_sftp_files msf where replace(replace(si.s3_key,':','%3A'),'*','%2A') = replace(msf.s3_key,'~','%7E') and si.obj_size = msf.obj_size  ) and s3_key not in (select s3_key from currently_migrated_files) order by 2 desc limit 1200 );")
             else:
                 cur.execute("select distinct on (vsi.s3_key) vsi.bucket, vsi.s3_key, vsi.version_id from versioned_s3_inventory vsi join versioned_s3_inventory marker on marker.bucket = vsi.bucket and marker.s3_key = vsi.s3_key and marker.is_latest and marker.is_delete_marker where vsi.obj_size != 0 and not vsi.is_delete_marker and vsi.bucket = %s and starts_with(vsi.s3_key, %s) order by vsi.s3_key, vsi.last_modified_date desc;", (bucket, prefix))
             with Pool(100) as p:
@@ -97,7 +96,7 @@ DELETED = os.environ.get("DELETED", "").lower() == "true"
 CHUNK = os.environ.get("CHUNK")
 
 if __name__ == "__main__":
-    bucket = os.environ["BUCKET"]
+    bucket = os.environ.get("BUCKET", "source-tf-safeguard")
     if CHUNK:
         print(f"Chunk {CHUNK} from sftp bucket")
         run(bucket, chunk=int(CHUNK))

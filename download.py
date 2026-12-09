@@ -1,10 +1,13 @@
 import json
+import shutil
 import sys
 
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 
 from pathlib import Path
 import logging
+from uuid import uuid4
+
 import boto3
 import os
 import signal
@@ -12,6 +15,7 @@ from urllib.parse import unquote_plus, quote
 from threading import Lock, Event, Semaphore
 
 from botocore.exceptions import ClientError
+from botocore.config import Config
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -22,7 +26,14 @@ stop_requested = Event()
 
 counter_lock = Lock()
 
-sqs = boto3.client("sqs")
+proxy_definitions = {
+    'http': 'http://dri-web-proxy2.dri.web.local:8080',
+    'https': 'http://dri-web-proxy2.dri.web.local:8080'
+}
+
+sqs_config = Config(region_name="eu-west-2", proxies=proxy_definitions)
+
+sqs = boto3.client("sqs", config=sqs_config)
 
 s3 = boto3.client("s3")
 
@@ -69,9 +80,15 @@ def process_message(message, queue_url, work_dir):
                 try:
                     s3.download_file(**download_args)
                 except OSError:
-                    response = s3.get_object(Bucket=bucket, Key=decoded_key, VersionId=version_id)
-                    with open(output_file, "wb") as w:
-                        w.write(response["Body"].read())
+                    file_name = str(Path(work_dir) / Path(bucket) / Path(str(uuid4())))
+                    download_args = {
+                        "Bucket": "source-tf-safeguard",
+                        "Key": key,
+                        "Filename": file_name,
+                    }
+                    if not output_file.exists():
+                        s3.download_file(**download_args)
+                        shutil.move(file_name, output_file)
         sqs.delete_message(QueueUrl=queue_url, ReceiptHandle=receipt_handle)
 
     except Exception as e:
